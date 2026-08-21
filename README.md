@@ -1,12 +1,12 @@
 # 🛡️ Cyber Threat Analytics System
 
-A production-ready, machine-learning-powered cybersecurity intelligence dashboard designed to ingest multi-source network and system telemetry, classify active cyber attack strings, dynamically compute risk vectors, and auto-generate structured incident response documentation.
+A production-ready cybersecurity intelligence dashboard powered by machine learning.
 
 ---
 
 ## 🚀 Live Infrastructure & Access
 
-* **🌐 Interactive Web Application:** [Live Streamlit App](https://cyber-threat-analytics-system-kvj3eubyrnbyzvznbyvq6i.streamlit.app/)
+* **🌐 Interactive Web Application:** [Live Streamlit App](https://streamlit.app)
 * **📂 Core Source Code:** [GitHub Repository](https://github.com/varunn-tech447/Cyber-Threat-Analytics-System)
 
 ---
@@ -14,14 +14,17 @@ A production-ready, machine-learning-powered cybersecurity intelligence dashboar
 ## 📸 Enterprise Dashboard Overview
 
 ### Active Threat Analysis Panel
+
 ![Cyber Threat Analytics Dashboard](./screenshots/dashboard.png)
 
 ### Model Evaluation & Metrics
+
 ![Model Performance Visualizations](./screenshots/model_performance.png)
 
 ---
 
 ## 🏗️ System Architecture & Data Flow
+
 
 The system processes raw infrastructure metrics through an asynchronous telemetry pipeline, transforming volatile system events into actionable defensive posture scores.
 
