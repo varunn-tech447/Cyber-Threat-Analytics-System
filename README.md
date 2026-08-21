@@ -14,7 +14,8 @@ https://github.com/varunn-tech447/Cyber-Threat-Analytics-System
 
 ## 📸 Dashboard Preview
 
-![Cyber Threat Analytics Dashboard](screenshots/dashboard.png)
+![Cyber Threat Analytics Dashboard](./screenshots/dashboard.png)
+
 
 ## 📌 Project Overview
 
