@@ -6,9 +6,11 @@ The system classifies suspected cyber attacks, predicts threat severity, calcula
 
 ## 🚀 Live Demo
 
-[Open the Cyber Threat Analytics Dashboard](https://cyber-threat-analytics-system-kvj3eubyrnbyzvznbyvq6i.streamlit.app/)
+🌐 **Live Application:**  
+https://cyber-threat-analytics-system-kvj3eubyrnbyzvznbyvq6i.streamlit.app/
 
-> Replace `YOUR_STREAMLIT_APP_URL` with your Streamlit deployment URL after deployment.
+📂 **Source Code:**  
+https://github.com/varunn-tech447/Cyber-Threat-Analytics-System
 
 ## 📌 Project Overview
 
