@@ -12,6 +12,10 @@ https://cyber-threat-analytics-system-kvj3eubyrnbyzvznbyvq6i.streamlit.app/
 📂 **Source Code:**  
 https://github.com/varunn-tech447/Cyber-Threat-Analytics-System
 
+## 📸 Dashboard Preview
+
+![Cyber Threat Analytics Dashboard](screenshots/dashboard.png)
+
 ## 📌 Project Overview
 
 Cybersecurity teams need to quickly identify suspicious activity and determine the potential severity of an incident.
