@@ -1,139 +1,43 @@
-# 🛡️ Cyber Threat Analytics System
+# Cognitive Cyber Threat Analytics System
 
-A production-ready cybersecurity intelligence dashboard powered by machine learning.
-
----
-
-## 🚀 Live Infrastructure & Access
-
-* **🌐 Interactive Web Application:** [Live Streamlit App](https://streamlit.app)
-* **📂 Core Source Code:** [GitHub Repository](https://github.com/varunn-tech447/Cyber-Threat-Analytics-System)
-
----
-
-## 📸 Enterprise Dashboard Overview
-
-### Active Threat Analysis Panel
+A machine-learning dashboard that analyses cyber-threat events: it classifies the attack type, predicts severity, computes a 0–100 risk score, and generates a readable incident report — built with Python, Scikit-learn, and Streamlit.
 
 ![Cyber Threat Analytics Dashboard](./screenshots/dashboard.png)
 
-### Model Evaluation & Metrics
+## How it works
+
+1. **Ingestion** — the pipeline takes nine operational parameters covering network traffic (volume, average packet size, response time) and system metrics (CPU load, memory footprint, session behaviour).
+2. **Stage 1 — attack classification** — a Random Forest classifier identifies the threat vector profile.
+3. **Stage 2 — severity forecasting** — a second Random Forest model predicts the criticality tier.
+4. **Risk engine** — combines both outputs into a compounded 0–100 risk index.
+5. **Mitigation mapping** — fetches CIS-aligned countermeasures for the detected threat.
+6. **Incident report** — the Streamlit UI presents the analysis and exports a Markdown security report.
 
 ![Model Performance Visualizations](./screenshots/model_performance.png)
 
----
+## Tech stack
 
-## 🏗️ System Architecture & Data Flow
+- Python · Scikit-learn (Random Forest) · Pandas
+- Streamlit dashboard
+- Markdown incident-report export
 
+## Run it
 
-The system processes raw infrastructure metrics through an asynchronous telemetry pipeline, transforming volatile system events into actionable defensive posture scores.
-
-```text
-       [ INFRASTRUCTURE DATA SOURCES ]
-  (Network Packet Capture, System Event Logs)
-                       │
-                       ▼
-         [ TELEMETRY INGESTION ENGINE ]
-  (Parses Log Aggregations & Session States)
-                       │
-                       ▼
-    [ TWO-STAGE MACHINE LEARNING CORE (Sklearn) ]
-  ┌───────────────────────────────────────────────┐
-  │                                               │
-  │  STAGE 1: Attack Type Classification          │
-  │  └── Random Forest Classifier                 │
-  │      └── Output: Threat Vector Profile        │
-  │                                               │
-  │  STAGE 2: Multi-Class Severity Forecasting     │
-  │  └── Random Forest Regressor/Classifier       │
-  │      └── Output: Criticality Tier             │
-  │                                               │
-  └───────────────────────────────────────────────┘
-                       │
-                       ▼
-    [ STATEFUL RISK ENGINE & SCORING PROTOCOL ]
-  (Calculates 0-100 Compounded Risk Index)
-                       │
-                       ▼
-       [ AUTOMATED MITIGATION PIPELINE ]
-  (Fetches CIS-aligned Countermeasure Maps)
-                       │
-                       ▼
-     [ COMPLIANCE-READY INCIDENT GENERATOR ]
-  (Streamlit UI / Markdown Security Export)
+```bash
+pip install -r requirements.txt
+streamlit run app.py
 ```
 
----
+(Adjust the entry point if your checkout names it differently — see the repository files.)
 
-## 📋 How It Works: Under the Hood
+## Honest scope
 
-### 1. Ingestion of Multi-Source Telemetry
-The core pipelines accept 9 operational parameters covering network and computing system topologies:
-* **Network Traffic:** Traffic volume, average packet size, and real-time response times.
-* **System Metrics:** Host CPU core load factor and total volatile memory footprint consumption.
-* **Identity & Access Management (IAM):** Continuous failed login attempts, specific destination port arrays, targeted network protocols, and real-time user authentication state records.
+This is a portfolio/learning project: the models are trained on prepared datasets, not live production telemetry, and the dashboard is a demonstration of the analysis pipeline rather than a deployed SOC tool. It shows end-to-end ML engineering — feature handling, two-stage modelling, risk scoring, and reporting — in a security context.
 
-### 2. Dual-Stage Machine Learning Pipeline
-* **Stage 1 (Threat Classification):** A multi-class Random Forest model analyzes anomalies across features to determine if traffic is benign or profiles specific attack vectors (e.g., DDoS, SQL Injection, Brute Force, Malware).
-* **Stage 2 (Severity Forecasting):** The predicted threat profile is fed alongside standard telemetry inputs into a secondary Random Forest model to determine severity categories (Low, Medium, High, Critical).
+## Related work
 
-### 3. Dynamic Risk Scoring Calculation
-Risk indexes are determined by a weighted calculation taking both model outputs into consideration:
-\[\text{Risk Score} = (\text{Severity Weight} \times 0.6) + (\text{Telemetry Vulnerability Index} \times 0.4)\]
+- [ThreatLens](https://github.com/varunn-tech447/Threat-Lens-LLM-API) — AI-powered email threat analysis API (FastAPI + LLM explanations)
 
----
+## Author
 
-## ⚙️ Local Deployment & Environment Setup
-
-Follow these steps to run the pipeline and interactive Streamlit UI in a local isolated workspace.
-
-### Prerequisites
-* **Python 3.10+** architecture installed on your local platform.
-
-### Installation Workflow
-
-1. **Clone the Core Repository:**
-   ```bash
-   git clone https://github.com
-   cd Cyber-Threat-Analytics-System
-   ```
-
-2. **Initialize Local Virtual Environment:**
-   ```bash
-   python -m venv .venv
-   # Windows PowerShell execution policy override:
-   .\.venv\Scripts\Activate.ps1
-   # Linux/macOS activation:
-   source .venv/bin/activate
-   ```
-
-3. **Install Dependencies:**
-   ```bash
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-
-4. **Execute Model Training Pipeline:**
-   Generate the localized model serialization pickle files by processing the telemetry dataset:
-   ```bash
-   python train_model.py
-   ```
-
-5. **Launch Local Application Instance:**
-   ```bash
-   streamlit run app.py
-   ```
-
----
-
-## 🔄 Model Retraining & Update Workflow
-
-To maintain edge accuracy against evolving threat vectors, follow this explicit maintenance lifecycle loop:
-
-```text
- [ Collect New Logs ] ──> [ Append to Dataset CSV ] ──> [ Execute train_model.py ] ──> [ Auto-Sync to Streamlit ]
-```
-
-1. **Telemetry Update:** Append newly identified logs and labels directly to `dataset/cyber_threat_dataset_8000.csv`.
-2. **Execution Vector:** Run `python train_model.py` locally to automatically recalculate validation splits, update feature encoders, and overwrite existing `.pkl` assets in the `models/` subdirectory.
-3. **CD Deployment Layer:** Pushing updated model binaries directly triggers the connected Streamlit deployment node to recycle worker processes and host the latest iteration cleanly.
+Varun Tej Kallaganti — final-year B.Tech CSE, ICFAI Tech Hyderabad. [GitHub](https://github.com/varunn-tech447) · [LinkedIn](https://www.linkedin.com/in/varun-tej-kallaganti-b93558262)
