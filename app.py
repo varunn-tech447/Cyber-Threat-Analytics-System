@@ -1,1415 +1,395 @@
+"""Cognitive Cyber Threat Analytics - Streamlit dashboard.
+
+Two Random Forest models: the first classifies the attack type, the
+second predicts severity. Both feed a 0-100 risk score with a short
+response playbook. Prediction logic lives in core.py; this file is
+only the interface.
+
+Run:  streamlit run app.py
+"""
+
+import json
 import os
 from datetime import datetime
 
-import joblib
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
-
-# ============================================================
-# PAGE CONFIGURATION
-# ============================================================
-
-st.set_page_config(
-    page_title="Cyber Threat Analytics Dashboard",
-    page_icon="🛡️",
-    layout="wide",
-    initial_sidebar_state="expanded"
+from core import (
+    FEATURES_ATTACK,
+    INPUT_RANGES,
+    LOGIN_STATUSES,
+    PORTS,
+    PROTOCOLS,
+    SCENARIOS,
+    incident_report,
+    load_dataset,
+    load_models,
+    predict_event,
+    sample_template,
+    score_batch,
 )
 
+st.set_page_config(page_title="Cyber Threat Analytics", page_icon="🛡️", layout="wide")
 
-# ============================================================
-# PATHS
-# ============================================================
-
-MODEL_DIR = "models"
-DATASET_PATH = os.path.join(
-    "dataset",
-    "cyber_threat_dataset_8000.csv"
-)
-
-ATTACK_MODEL_PATH = os.path.join(
-    MODEL_DIR,
-    "attack_model.pkl"
-)
-
-SEVERITY_MODEL_PATH = os.path.join(
-    MODEL_DIR,
-    "severity_model.pkl"
-)
-
-ENCODERS_PATH = os.path.join(
-    MODEL_DIR,
-    "encoders.pkl"
-)
-
-FEATURES_ATTACK_PATH = os.path.join(
-    MODEL_DIR,
-    "features_attack.pkl"
-)
-
-FEATURES_SEVERITY_PATH = os.path.join(
-    MODEL_DIR,
-    "features_severity.pkl"
-)
-
-
-# ============================================================
-# CUSTOM CSS
-# ============================================================
-
+# A bit of custom styling so it feels like a SOC console, not a form.
 st.markdown(
     """
     <style>
-
-    .main-title {
-        font-size: 2.6rem;
-        font-weight: 700;
-        margin-bottom: 0.2rem;
+    .block-container { padding-top: 1.6rem; }
+    .verdict-card {
+        background: #111a2e; border: 1px solid #1e293b;
+        border-left: 4px solid #2dd4bf; border-radius: 10px;
+        padding: 14px 18px; margin-bottom: 10px;
     }
-
-    .subtitle {
-        font-size: 1.05rem;
-        opacity: 0.75;
-        margin-bottom: 1.5rem;
+    .verdict-card .label { color: #94a3b8; font-size: 0.8rem;
+        text-transform: uppercase; letter-spacing: 0.08em; }
+    .verdict-card .value { color: #f1f5f9; font-size: 1.45rem;
+        font-weight: 700; line-height: 1.25; }
+    .verdict-card .sub { color: #94a3b8; font-size: 0.85rem; }
+    div[data-testid="stMetric"] {
+        background: #111a2e; border: 1px solid #1e293b;
+        border-radius: 10px; padding: 10px 14px;
     }
-
-    .section-title {
-        font-size: 1.35rem;
-        font-weight: 650;
-        margin-top: 1rem;
-        margin-bottom: 0.8rem;
-    }
-
-    .dashboard-card {
-        padding: 18px;
-        border-radius: 12px;
-        border: 1px solid rgba(128, 128, 128, 0.25);
-        min-height: 105px;
-    }
-
-    .card-title {
-        font-size: 0.9rem;
-        opacity: 0.7;
-        margin-bottom: 8px;
-    }
-
-    .card-value {
-        font-size: 1.25rem;
-        font-weight: 650;
-    }
-
-    .small-note {
-        font-size: 0.85rem;
-        opacity: 0.7;
-    }
-
     </style>
     """,
-    unsafe_allow_html=True
+    unsafe_allow_html=True,
 )
 
+PLOTLY_LAYOUT = dict(
+    template="plotly_dark",
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(0,0,0,0)",
+    margin=dict(l=10, r=10, t=40, b=10),
+    font=dict(color="#cbd5e1"),
+)
+SEVERITY_COLOURS = {"Low": "#2dd4bf", "Medium": "#fbbf24", "High": "#f87171"}
 
-# ============================================================
-# LOAD MODELS
-# ============================================================
 
 @st.cache_resource
-def load_models():
+def get_models():
+    return load_models()
 
-    required_files = [
-        ATTACK_MODEL_PATH,
-        SEVERITY_MODEL_PATH,
-        ENCODERS_PATH,
-        FEATURES_ATTACK_PATH,
-        FEATURES_SEVERITY_PATH
-    ]
-
-    missing_files = [
-        file
-        for file in required_files
-        if not os.path.exists(file)
-    ]
-
-    if missing_files:
-        raise FileNotFoundError(
-            "Required model files are missing:\n\n"
-            + "\n".join(missing_files)
-            + "\n\nPlease run train_model.py first."
-        )
-
-    attack_model = joblib.load(
-        ATTACK_MODEL_PATH
-    )
-
-    severity_model = joblib.load(
-        SEVERITY_MODEL_PATH
-    )
-
-    encoders = joblib.load(
-        ENCODERS_PATH
-    )
-
-    features_attack = joblib.load(
-        FEATURES_ATTACK_PATH
-    )
-
-    features_severity = joblib.load(
-        FEATURES_SEVERITY_PATH
-    )
-
-    return (
-        attack_model,
-        severity_model,
-        encoders,
-        features_attack,
-        features_severity
-    )
-
-
-# ============================================================
-# LOAD DATASET
-# ============================================================
 
 @st.cache_data
-def load_dataset():
-
-    if not os.path.exists(DATASET_PATH):
-        return None
-
-    return pd.read_csv(DATASET_PATH)
+def get_dataset():
+    return load_dataset()
 
 
-# ============================================================
-# INITIALIZATION
-# ============================================================
+@st.cache_data
+def get_metrics():
+    path = os.path.join(os.path.dirname(__file__), "models", "metrics.json")
+    if os.path.exists(path):
+        with open(path) as handle:
+            return json.load(handle)
+    return None
 
-try:
 
-    (
-        attack_model,
-        severity_model,
-        encoders,
-        features_attack,
-        features_severity
-    ) = load_models()
+def probability_chart(probabilities, title, colours=None):
+    frame = pd.DataFrame({
+        "Class": list(probabilities),
+        "Probability %": [p * 100 for p in probabilities.values()],
+    }).sort_values("Probability %")
+    fig = px.bar(
+        frame, x="Probability %", y="Class", orientation="h", title=title,
+        text=frame["Probability %"].map(lambda v: f"{v:.1f}%"),
+        color="Class" if colours else None,
+        color_discrete_map=colours or {},
+    )
+    if not colours:
+        fig.update_traces(marker_color="#2dd4bf")
+    fig.update_traces(textposition="outside")
+    fig.update_layout(**PLOTLY_LAYOUT, showlegend=False, height=240,
+                      xaxis_range=[0, 112])
+    return fig
 
-except Exception as error:
 
-    st.error(
-        f"Unable to load the trained models.\n\n{error}"
+def risk_gauge(score, band):
+    colour = {"Low": "#2dd4bf", "Medium": "#fbbf24",
+              "High": "#fb923c", "Critical": "#f87171"}[band]
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number", value=score,
+        number={"suffix": "/100", "font": {"size": 34}},
+        title={"text": f"Risk score - {band}"},
+        gauge={
+            "axis": {"range": [0, 100]},
+            "bar": {"color": colour},
+            "steps": [
+                {"range": [0, 35], "color": "#134e4a"},
+                {"range": [35, 55], "color": "#713f12"},
+                {"range": [55, 75], "color": "#7c2d12"},
+                {"range": [75, 100], "color": "#7f1d1d"},
+            ],
+        },
+    ))
+    fig.update_layout(**PLOTLY_LAYOUT, height=250)
+    return fig
+
+
+def verdict_card(label, value, sub):
+    st.markdown(
+        f'<div class="verdict-card"><div class="label">{label}</div>'
+        f'<div class="value">{value}</div><div class="sub">{sub}</div></div>',
+        unsafe_allow_html=True,
     )
 
-    st.stop()
 
-
-df = load_dataset()
-
-
-# ============================================================
-# HEADER
-# ============================================================
-
-st.markdown(
-    '<div class="main-title">🛡️ Cyber Threat Analytics Dashboard</div>',
-    unsafe_allow_html=True
-)
-
-st.markdown(
-    """
-    <div class="subtitle">
-    Machine Learning Based Cyber Threat Detection,
-    Attack Classification and Severity Analysis
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-
-
-# ============================================================
-# SIDEBAR
-# ============================================================
+models = get_models()
+dataset = get_dataset()
+metrics = get_metrics()
 
 with st.sidebar:
-
-    st.header("🛡️ System Status")
-
-    st.success("Attack model loaded")
-    st.success("Severity model loaded")
-
-    if df is not None:
-        st.info(
-            f"Dataset records: {len(df):,}"
-        )
-    else:
-        st.warning(
-            "Historical dataset unavailable"
-        )
-
-    st.divider()
-
-    st.subheader("Model Pipeline")
-
-    st.write(
-        """
-        **Stage 1**
-
-        Telemetry  
-        ↓  
-        Attack Type
-
-        **Stage 2**
-
-        Telemetry + Attack Type  
-        ↓  
-        Severity
-        """
-    )
-
-    st.divider()
-
+    st.title("🛡️ Threat Analytics")
     st.caption(
-        "Models are trained offline and loaded for inference."
+        "Two-stage ML pipeline: attack classification, then severity "
+        "prediction, combined into a 0-100 risk score."
+    )
+    st.divider()
+    st.subheader("Try a scenario")
+    st.caption("Fills the Analyse tab with a typical example.")
+    for name, values in SCENARIOS.items():
+        if st.button(name, use_container_width=True):
+            for feature, value in values.items():
+                st.session_state[f"in_{feature}"] = value
+            st.rerun()
+    st.divider()
+    st.subheader("Pipeline")
+    if metrics:
+        st.write(f"Attack model: **{metrics['attack_model']['accuracy'] * 100:.1f}%** test accuracy")
+        st.write(f"Severity model: **{metrics['severity_model']['accuracy'] * 100:.1f}%** test accuracy")
+        st.caption(f"Trained {metrics['trained_on']} on {metrics['dataset_rows']:,} rows. Details in Model Info.")
+    st.caption(
+        "Portfolio project by Varun Tej Kallaganti, ICFAI Tech Hyderabad. "
+        "Trained on a prepared dataset - not live SOC telemetry."
     )
 
+st.title("Cognitive Cyber Threat Analytics")
+st.caption("Classify an event, predict its severity, and get a risk score with the first response steps.")
 
-# ============================================================
-# DASHBOARD STATUS CARDS
-# ============================================================
-
-card1, card2, card3, card4 = st.columns(4)
-
-with card1:
-
-    st.markdown(
-        """
-        <div class="dashboard-card">
-            <div class="card-title">Attack Model</div>
-            <div class="card-value">Random Forest</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-with card2:
-
-    st.markdown(
-        """
-        <div class="dashboard-card">
-            <div class="card-title">Severity Model</div>
-            <div class="card-value">Random Forest</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-with card3:
-
-    st.markdown(
-        """
-        <div class="dashboard-card">
-            <div class="card-title">Training Records</div>
-            <div class="card-value">8,000</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-with card4:
-
-    st.markdown(
-        """
-        <div class="dashboard-card">
-            <div class="card-title">Evaluation Split</div>
-            <div class="card-value">80 / 20</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-
-st.divider()
-
-
-# ============================================================
-# TABS
-# ============================================================
-
-tab1, tab2, tab3 = st.tabs(
-    [
-        "🔍 Threat Evaluation",
-        "📊 Historical Analytics",
-        "📈 Model Information"
-    ]
+tab_analyse, tab_batch, tab_history, tab_model = st.tabs(
+    ["🔍 Analyse Event", "📂 Batch Scoring", "📊 Historical Data", "🧠 Model Info"]
 )
 
-
-# ============================================================
-# TAB 1 — THREAT EVALUATION
-# ============================================================
-
-with tab1:
-
-    st.markdown(
-        '<div class="section-title">Threat Evaluation</div>',
-        unsafe_allow_html=True
-    )
-
-    st.write(
-        "Enter network and system telemetry to classify "
-        "the suspected cyber threat."
-    )
+with tab_analyse:
+    for feature, value in SCENARIOS["Typical traffic"].items():
+        st.session_state.setdefault(f"in_{feature}", value)
 
     left, right = st.columns(2)
-
-
-    # --------------------------------------------------------
-    # NETWORK PARAMETERS
-    # --------------------------------------------------------
-
     with left:
-
-        st.subheader("🌐 Network Parameters")
-
-        traffic_volume = st.number_input(
-            "Traffic Volume",
-            min_value=0.0,
-            value=0.0,
-            step=100.0
-        )
-
-        packet_size = st.number_input(
-            "Packet Size",
-            min_value=0.0,
-            value=0.0,
-            step=50.0
-        )
-
-        response_time = st.number_input(
-            "Response Time",
-            min_value=0.0,
-            value=0.0,
-            step=0.1
-        )
-
-        destination_port = st.number_input(
-            "Destination Port",
-            min_value=0,
-            max_value=65535,
-            value=0,
-            step=1
-        )
-
-        protocol = st.selectbox(
-            "Protocol",
-            [
-                "Unknown",
-                "TCP",
-                "UDP",
-                "HTTP",
-                "HTTPS"
-            ]
-        )
-
-
-    # --------------------------------------------------------
-    # SYSTEM PARAMETERS
-    # --------------------------------------------------------
-
+        st.subheader("Network")
+        traffic = st.slider("Traffic volume (requests/min)", *INPUT_RANGES["Traffic_Volume"], key="in_Traffic_Volume")
+        packet = st.slider("Average packet size (bytes)", *INPUT_RANGES["Packet_Size"], key="in_Packet_Size")
+        response = st.slider("Response time (seconds)", *INPUT_RANGES["Response_Time"], key="in_Response_Time")
+        port = st.selectbox("Destination port", PORTS, key="in_Destination_Port")
+        protocol = st.selectbox("Protocol", PROTOCOLS, key="in_Protocol")
     with right:
+        st.subheader("System & login")
+        failed = st.slider("Failed login attempts", *INPUT_RANGES["Failed_Login_Attempts"], key="in_Failed_Login_Attempts")
+        cpu = st.slider("CPU usage (%)", *INPUT_RANGES["CPU_Usage"], key="in_CPU_Usage")
+        memory = st.slider("Memory usage (%)", *INPUT_RANGES["Memory_Usage"], key="in_Memory_Usage")
+        login = st.selectbox("Login status", LOGIN_STATUSES, key="in_Login_Status")
 
-        st.subheader("💻 System Parameters")
+    event = {
+        "Traffic_Volume": traffic, "Failed_Login_Attempts": failed,
+        "Packet_Size": packet, "Response_Time": response,
+        "CPU_Usage": cpu, "Memory_Usage": memory,
+        "Destination_Port": port, "Protocol": protocol, "Login_Status": login,
+    }
 
-        failed_login_attempts = st.number_input(
-            "Failed Login Attempts",
-            min_value=0,
-            value=0,
-            step=1
-        )
+    if st.button("Analyse event", type="primary", use_container_width=True):
+        prediction = predict_event(event, models)
+        st.session_state["last_event"] = event
+        st.session_state["last_prediction"] = prediction
+        st.session_state.setdefault("history", []).append({
+            "Time": datetime.now().strftime("%H:%M:%S"), **event,
+            "Attack_Type": prediction["attack_type"],
+            "Severity": prediction["severity"],
+            "Risk_Score": prediction["risk_score"],
+            "Risk_Band": prediction["risk_band"],
+        })
 
-        cpu_usage = st.number_input(
-            "CPU Usage (%)",
-            min_value=0.0,
-            max_value=100.0,
-            value=0.0,
-            step=1.0
-        )
+    if "last_prediction" in st.session_state:
+        event = st.session_state["last_event"]
+        prediction = st.session_state["last_prediction"]
+        st.divider()
+        col1, col2, col3 = st.columns([1, 1, 1.2])
+        with col1:
+            verdict_card("Attack type", prediction["attack_type"],
+                         f"{max(prediction['attack_probabilities'].values()) * 100:.1f}% model confidence")
+        with col2:
+            verdict_card("Severity", prediction["severity"],
+                         f"{max(prediction['severity_probabilities'].values()) * 100:.1f}% model confidence")
+        with col3:
+            st.plotly_chart(risk_gauge(prediction["risk_score"], prediction["risk_band"]),
+                            use_container_width=True)
+        chart1, chart2 = st.columns(2)
+        with chart1:
+            st.plotly_chart(probability_chart(prediction["attack_probabilities"],
+                                              "Stage 1 - attack-type probabilities"),
+                            use_container_width=True)
+        with chart2:
+            st.plotly_chart(probability_chart(prediction["severity_probabilities"],
+                                              "Stage 2 - severity probabilities", SEVERITY_COLOURS),
+                            use_container_width=True)
+        st.subheader(f"Response playbook - {prediction['attack_type']}")
+        for step in prediction["playbook"]:
+            st.markdown(f"- {step}")
+        st.download_button("⬇ Download incident report (.md)",
+                           incident_report(event, prediction),
+                           file_name="incident_report.md", mime="text/markdown")
 
-        memory_usage = st.number_input(
-            "Memory Usage (%)",
-            min_value=0.0,
-            max_value=100.0,
-            value=0.0,
-            step=1.0
-        )
+    if st.session_state.get("history"):
+        st.divider()
+        st.subheader("This session")
+        history_frame = pd.DataFrame(st.session_state["history"])
+        st.dataframe(history_frame, use_container_width=True)
+        col_a, col_b = st.columns(2)
+        with col_a:
+            st.download_button("⬇ Download session history (.csv)",
+                               history_frame.to_csv(index=False),
+                               file_name="session_history.csv", mime="text/csv")
+        with col_b:
+            if st.button("Clear history"):
+                st.session_state["history"] = []
+                st.rerun()
 
-        login_status = st.selectbox(
-            "Login Status",
-            [
-                "Unknown",
-                "Success",
-                "Failed"
-            ]
-        )
-
-        known_attack = st.selectbox(
-            "Known Attack Type",
-            [
-                "Unknown",
-                "DDoS",
-                "Malware",
-                "Phishing",
-                "SQL Injection"
-            ]
-        )
-
-
-    st.divider()
-
-
-    analyze = st.button(
-        "🔍 ANALYZE THREAT",
-        type="primary",
-        width="stretch"
-    )
-
-
-    # ========================================================
-    # ANALYSIS
-    # ========================================================
-
-    if analyze:
-
-        # ----------------------------------------------------
-        # HANDLE UNKNOWN CATEGORICAL VALUES
-        # ----------------------------------------------------
-
-        if protocol == "Unknown":
-            protocol = "TCP"
-
-        if login_status == "Unknown":
-            login_status = "Failed"
-
-
-        # ----------------------------------------------------
-        # ENCODE CATEGORICAL VARIABLES
-        # ----------------------------------------------------
-
+with tab_batch:
+    st.subheader("Score a CSV of events")
+    st.write("Upload a CSV with the nine input columns and every row gets an attack type, severity and risk score.")
+    st.download_button("⬇ Download sample template (.csv)",
+                       sample_template().to_csv(index=False),
+                       file_name="sample_events.csv", mime="text/csv")
+    uploaded = st.file_uploader("Event CSV", type="csv")
+    if uploaded is not None:
         try:
-
-            protocol_encoded = encoders[
-                "Protocol"
-            ].transform(
-                [protocol]
-            )[0]
-
-            login_encoded = encoders[
-                "Login_Status"
-            ].transform(
-                [login_status]
-            )[0]
-
-        except Exception as error:
-
-            st.error(
-                f"Input encoding error: {error}"
-            )
-
-            st.stop()
-
-
-        # ----------------------------------------------------
-        # STAGE 1 INPUT
-        # ----------------------------------------------------
-
-        attack_input = pd.DataFrame(
-            [[
-                traffic_volume,
-                failed_login_attempts,
-                packet_size,
-                response_time,
-                cpu_usage,
-                memory_usage,
-                destination_port,
-                protocol_encoded,
-                login_encoded
-            ]],
-            columns=features_attack
-        )
-
-
-        # ----------------------------------------------------
-        # STAGE 1 — ATTACK TYPE
-        # ----------------------------------------------------
-
-        if known_attack == "Unknown":
-
-            attack_encoded_prediction = (
-                attack_model.predict(
-                    attack_input
-                )[0]
-            )
-
-            attack_prediction = encoders[
-                "Attack_Type"
-            ].inverse_transform(
-                [attack_encoded_prediction]
-            )[0]
-
-            if hasattr(
-                attack_model,
-                "predict_proba"
-            ):
-
-                attack_probabilities = (
-                    attack_model.predict_proba(
-                        attack_input
-                    )[0]
-                )
-
-                attack_confidence = (
-                    max(attack_probabilities) * 100
-                )
-
+            frame = pd.read_csv(uploaded)
+        except Exception as exc:
+            st.error(f"Could not read that CSV: {exc}")
+            frame = None
+        if frame is not None:
+            results, error = score_batch(frame, models)
+            if error:
+                st.error(error)
+                st.caption("Expected columns: " + ", ".join(FEATURES_ATTACK))
             else:
-
-                attack_confidence = None
-
-        else:
-
-            attack_prediction = known_attack
-            attack_confidence = 100.0
-
-
-        # ----------------------------------------------------
-        # ENCODE PREDICTED ATTACK
-        # ----------------------------------------------------
-
-        attack_encoded = encoders[
-            "Attack_Type"
-        ].transform(
-            [attack_prediction]
-        )[0]
-
-
-        # ----------------------------------------------------
-        # STAGE 2 INPUT
-        # ----------------------------------------------------
-
-        severity_input = pd.DataFrame(
-            [[
-                traffic_volume,
-                failed_login_attempts,
-                packet_size,
-                response_time,
-                cpu_usage,
-                memory_usage,
-                destination_port,
-                protocol_encoded,
-                login_encoded,
-                attack_encoded
-            ]],
-            columns=features_severity
-        )
-
-
-        # ----------------------------------------------------
-        # STAGE 2 — SEVERITY
-        # ----------------------------------------------------
-
-        severity_encoded_prediction = (
-            severity_model.predict(
-                severity_input
-            )[0]
-        )
-
-        severity_prediction = encoders[
-            "Severity"
-        ].inverse_transform(
-            [severity_encoded_prediction]
-        )[0]
-
-
-        if hasattr(
-            severity_model,
-            "predict_proba"
-        ):
-
-            severity_probabilities = (
-                severity_model.predict_proba(
-                    severity_input
-                )[0]
-            )
-
-            severity_confidence = (
-                max(severity_probabilities) * 100
-            )
-
-        else:
-
-            severity_confidence = None
-
-
-        # ====================================================
-        # RISK SCORE
-        # ====================================================
-
-        severity_base_score = {
-            "Low": 25,
-            "Medium": 60,
-            "High": 90
-        }
-
-        risk_score = severity_base_score.get(
-            severity_prediction,
-            50
-        )
-
-
-        # Contextual adjustments
-
-        if cpu_usage >= 90:
-            risk_score += 4
-
-        elif cpu_usage >= 80:
-            risk_score += 2
-
-
-        if memory_usage >= 90:
-            risk_score += 3
-
-        elif memory_usage >= 80:
-            risk_score += 2
-
-
-        if failed_login_attempts >= 20:
-            risk_score += 4
-
-        elif failed_login_attempts >= 10:
-            risk_score += 2
-
-
-        if traffic_volume >= 4000:
-            risk_score += 3
-
-        elif traffic_volume >= 2500:
-            risk_score += 2
-
-
-        risk_score = min(
-            risk_score,
-            100
-        )
-
-
-        # ====================================================
-        # RESULTS
-        # ====================================================
-
-        st.divider()
-
-        st.markdown(
-            '<div class="section-title">Threat Assessment</div>',
-            unsafe_allow_html=True
-        )
-
-
-        result1, result2, result3 = st.columns(3)
-
-
-        with result1:
-
-            st.metric(
-                "Predicted Attack",
-                attack_prediction
-            )
-
-
-        with result2:
-
-            st.metric(
-                "Threat Severity",
-                severity_prediction
-            )
-
-
-        with result3:
-
-            st.metric(
-                "Risk Score",
-                f"{risk_score}/100"
-            )
-
-
-        # ====================================================
-        # CONFIDENCE
-        # ====================================================
-
-        confidence1, confidence2 = st.columns(2)
-
-
-        with confidence1:
-
-            if attack_confidence is not None:
-
-                st.write(
-                    f"Attack Classification Confidence: "
-                    f"**{attack_confidence:.2f}%**"
-                )
-
-                st.progress(
-                    min(
-                        attack_confidence / 100,
-                        1.0
-                    )
-                )
-
-
-        with confidence2:
-
-            if severity_confidence is not None:
-
-                st.write(
-                    f"Severity Classification Confidence: "
-                    f"**{severity_confidence:.2f}%**"
-                )
-
-                st.progress(
-                    min(
-                        severity_confidence / 100,
-                        1.0
-                    )
-                )
-
-
-        # ====================================================
-        # SECURITY RESPONSE
-        # ====================================================
-
-        st.markdown(
-            '<div class="section-title">Security Response</div>',
-            unsafe_allow_html=True
-        )
-
-
-        if severity_prediction == "High":
-
-            st.error(
-                """
-                ### 🚨 HIGH PRIORITY THREAT
-
-                Recommended actions:
-
-                - Isolate affected systems where appropriate.
-                - Investigate suspicious network traffic.
-                - Review authentication and access logs.
-                - Escalate the incident to the security team.
-                - Preserve relevant evidence.
-                """
-            )
-
-
-        elif severity_prediction == "Medium":
-
-            st.warning(
-                """
-                ### ⚠️ MEDIUM PRIORITY THREAT
-
-                Recommended actions:
-
-                - Monitor the affected system.
-                - Review recent authentication activity.
-                - Inspect related network traffic.
-                - Apply appropriate security controls.
-                - Continue investigation for escalation indicators.
-                """
-            )
-
-
-        else:
-
-            st.info(
-                """
-                ### ℹ️ LOW PRIORITY THREAT
-
-                Recommended actions:
-
-                - Continue monitoring.
-                - Review the event during routine analysis.
-                - Maintain normal security controls.
-                - Investigate if related indicators increase.
-                """
-            )
-
-
-        # ====================================================
-        # RESOURCE WARNINGS
-        # ====================================================
-
-        if cpu_usage >= 90:
-
-            st.warning(
-                "⚠️ Severe CPU utilization detected. "
-                "Investigate possible resource exhaustion "
-                "or abnormal workload."
-            )
-
-        elif cpu_usage >= 80:
-
-            st.info(
-                "Elevated CPU utilization detected."
-            )
-
-
-        if memory_usage >= 90:
-
-            st.warning(
-                "⚠️ High memory utilization detected."
-            )
-
-
-        # ====================================================
-        # INCIDENT REPORT
-        # ====================================================
-
-        report = f"""
-CYBER THREAT ANALYTICS
-INCIDENT REPORT
-=========================================
-
-Generated:
-{datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-
-
-THREAT ASSESSMENT
------------------------------------------
-Predicted Attack Type : {attack_prediction}
-Predicted Severity    : {severity_prediction}
-Risk Score            : {risk_score}/100
-
-
-MODEL CONFIDENCE
------------------------------------------
-Attack Classification  : {
-    f"{attack_confidence:.2f}%"
-    if attack_confidence is not None
-    else "N/A"
-}
-
-Severity Classification: {
-    f"{severity_confidence:.2f}%"
-    if severity_confidence is not None
-    else "N/A"
-}
-
-
-OBSERVED PARAMETERS
------------------------------------------
-Traffic Volume          : {traffic_volume}
-Failed Login Attempts   : {failed_login_attempts}
-Packet Size             : {packet_size}
-Response Time           : {response_time}
-CPU Usage               : {cpu_usage}%
-Memory Usage            : {memory_usage}%
-Destination Port        : {destination_port}
-Protocol                : {protocol}
-Login Status            : {login_status}
-
-
-RECOMMENDED RESPONSE
------------------------------------------
-Review the predicted attack classification
-and severity.
-
-Apply appropriate incident response
-procedures.
-
-Investigate supporting network and system
-evidence.
-
-Escalate high-priority incidents according
-to organizational procedures.
-
-
-DISCLAIMER
------------------------------------------
-This dashboard provides machine-learning-based
-analytical support and recommendations.
-
-It is not a replacement for professional
-security monitoring or incident response.
-"""
-
-
-        st.download_button(
-            label="📄 Download Incident Report",
-            data=report,
-            file_name="cyber_threat_incident_report.txt",
-            mime="text/plain",
-            width="stretch"
-        )
-
-
-# ============================================================
-# TAB 2 — HISTORICAL ANALYTICS
-# ============================================================
-
-with tab2:
-
-    st.markdown(
-        '<div class="section-title">Historical Threat Analytics</div>',
-        unsafe_allow_html=True
-    )
-
-
-    if df is None:
-
-        st.error(
-            "Historical dataset could not be loaded."
-        )
-
+                st.success(f"Scored {len(results)} events.")
+                summary = st.columns(3)
+                summary[0].metric("Events", len(results))
+                summary[1].metric("Average risk", f"{results['Risk_Score'].mean():.0f}/100")
+                summary[2].metric("Critical / High",
+                                  int(results["Risk_Band"].isin(["Critical", "High"]).sum()))
+                counts = results["Predicted_Attack_Type"].value_counts()
+                fig = px.bar(counts, title="Predicted attack types",
+                             labels={"index": "Attack type", "value": "Events"})
+                fig.update_traces(marker_color="#2dd4bf")
+                fig.update_layout(**PLOTLY_LAYOUT, showlegend=False, height=300)
+                st.plotly_chart(fig, use_container_width=True)
+                st.dataframe(results, use_container_width=True)
+                st.download_button("⬇ Download scored results (.csv)",
+                                   results.to_csv(index=False),
+                                   file_name="scored_events.csv", mime="text/csv")
+
+with tab_history:
+    st.subheader("Historical events")
+    st.caption(f"{len(dataset):,} labelled events the models were trained on.")
+    filter_cols = st.columns(3)
+    attacks = filter_cols[0].multiselect("Attack type", sorted(dataset["Attack_Type"].unique()),
+                                         default=sorted(dataset["Attack_Type"].unique()))
+    severities = filter_cols[1].multiselect("Severity", ["Low", "Medium", "High"],
+                                            default=["Low", "Medium", "High"])
+    protocols = filter_cols[2].multiselect("Protocol", sorted(dataset["Protocol"].unique()),
+                                           default=sorted(dataset["Protocol"].unique()))
+    view = dataset[dataset["Attack_Type"].isin(attacks)
+                   & dataset["Severity"].isin(severities)
+                   & dataset["Protocol"].isin(protocols)]
+    st.write(f"Showing **{len(view):,}** events.")
+    if view.empty:
+        st.warning("No events match those filters.")
     else:
+        kpis = st.columns(4)
+        kpis[0].metric("Events", f"{len(view):,}")
+        kpis[1].metric("Average risk score", f"{view['Risk_Score'].mean():.0f}")
+        kpis[2].metric("High severity", f"{(view['Severity'] == 'High').mean() * 100:.0f}%")
+        kpis[3].metric("Avg failed logins", f"{view['Failed_Login_Attempts'].mean():.1f}")
 
-        total_records = len(df)
+        chart_a, chart_b = st.columns(2)
+        with chart_a:
+            grouped = view.groupby(["Attack_Type", "Severity"]).size().reset_index(name="Events")
+            fig = px.bar(grouped, x="Attack_Type", y="Events", color="Severity",
+                         color_discrete_map=SEVERITY_COLOURS,
+                         title="Severity mix by attack type",
+                         category_orders={"Severity": ["Low", "Medium", "High"]})
+            fig.update_layout(**PLOTLY_LAYOUT, height=340)
+            st.plotly_chart(fig, use_container_width=True)
+        with chart_b:
+            proto = view["Protocol"].value_counts().reset_index()
+            fig = px.pie(proto, names="Protocol", values="count",
+                         title="Events by protocol", hole=0.45)
+            fig.update_layout(**PLOTLY_LAYOUT, height=340)
+            st.plotly_chart(fig, use_container_width=True)
 
-        attack_count = df[
-            "Attack_Type"
-        ].nunique()
+        chart_c, chart_d = st.columns(2)
+        with chart_c:
+            ports = view["Destination_Port"].astype(str).value_counts().reset_index()
+            fig = px.bar(ports, x="Destination_Port", y="count",
+                         title="Events by destination port")
+            fig.update_traces(marker_color="#38bdf8")
+            fig.update_layout(**PLOTLY_LAYOUT, showlegend=False, height=320)
+            st.plotly_chart(fig, use_container_width=True)
+        with chart_d:
+            averages = view.groupby("Attack_Type")[
+                ["Traffic_Volume", "CPU_Usage", "Response_Time", "Failed_Login_Attempts"]
+            ].mean().round(1)
+            st.write("**Average signals per attack type**")
+            st.dataframe(averages, use_container_width=True)
 
-        severity_count = df[
-            "Severity"
-        ].nunique()
+        numeric = view.select_dtypes("number")
+        fig = px.imshow(numeric.corr().round(2), text_auto=True,
+                        color_continuous_scale="Tealrose", zmin=-1, zmax=1,
+                        title="How the numeric signals move together (correlation)")
+        fig.update_layout(**PLOTLY_LAYOUT, height=420)
+        st.plotly_chart(fig, use_container_width=True)
 
+        st.dataframe(view.head(200), use_container_width=True)
+        st.download_button("⬇ Download filtered events (.csv)",
+                           view.to_csv(index=False),
+                           file_name="filtered_events.csv", mime="text/csv")
 
-        # ----------------------------------------------------
-        # METRICS
-        # ----------------------------------------------------
-
-        m1, m2, m3 = st.columns(3)
-
-
-        with m1:
-
-            st.metric(
-                "Total Records",
-                f"{total_records:,}"
-            )
-
-
-        with m2:
-
-            st.metric(
-                "Attack Categories",
-                attack_count
-            )
-
-
-        with m3:
-
-            st.metric(
-                "Severity Categories",
-                severity_count
-            )
-
-
-        st.divider()
-
-
-        # ----------------------------------------------------
-        # FILTERS
-        # ----------------------------------------------------
-
-        st.subheader("🔎 Historical Filters")
-
-
-        filter1, filter2, filter3 = st.columns(3)
-
-
-        with filter1:
-
-            attack_options = sorted(
-                df[
-                    "Attack_Type"
-                ]
-                .dropna()
-                .unique()
-                .tolist()
-            )
-
-            selected_attacks = st.multiselect(
-                "Attack Type",
-                attack_options,
-                default=attack_options
-            )
-
-
-        with filter2:
-
-            severity_options = sorted(
-                df[
-                    "Severity"
-                ]
-                .dropna()
-                .unique()
-                .tolist()
-            )
-
-            selected_severity = st.multiselect(
-                "Severity",
-                severity_options,
-                default=severity_options
-            )
-
-
-        with filter3:
-
-            min_cpu = st.slider(
-                "Minimum CPU Usage",
-                min_value=float(
-                    df["CPU_Usage"].min()
-                ),
-                max_value=float(
-                    df["CPU_Usage"].max()
-                ),
-                value=float(
-                    df["CPU_Usage"].min()
-                )
-            )
-
-
-        # ----------------------------------------------------
-        # FILTER DATA
-        # ----------------------------------------------------
-
-        filtered_df = df[
-            df["Attack_Type"].isin(
-                selected_attacks
-            )
-            &
-            df["Severity"].isin(
-                selected_severity
-            )
-            &
-            (
-                df["CPU_Usage"] >= min_cpu
-            )
-        ]
-
-
-        st.write(
-            f"Showing **{len(filtered_df):,}** "
-            f"of **{len(df):,}** records."
+with tab_model:
+    st.subheader("Model performance")
+    if not metrics:
+        st.warning("models/metrics.json is missing. Run `python train_model.py` to train the models and generate it.")
+    else:
+        st.caption(
+            f"Measured on a held-out {metrics['test_size'] * 100:.0f}% test split of the "
+            f"{metrics['dataset_rows']:,}-row dataset (trained {metrics['trained_on']}). "
+            "The dataset is prepared/synthetic, so these numbers describe fit to that "
+            "data, not live SOC performance."
         )
+        for title, key in [("Stage 1 - attack type", "attack_model"),
+                           ("Stage 2 - severity", "severity_model")]:
+            info = metrics[key]
+            st.markdown(f"### {title}")
+            cols = st.columns(2)
+            cols[0].metric("Accuracy", f"{info['accuracy'] * 100:.2f}%")
+            cols[1].metric("Macro F1", f"{info['macro_f1'] * 100:.2f}%")
+            report = pd.DataFrame(info["per_class"]).T
+            report.columns = ["Precision", "Recall", "F1", "Support"]
+            st.dataframe(report, use_container_width=True)
+            importance = pd.DataFrame(info["feature_importance"])
+            fig = px.bar(importance.sort_values("importance"),
+                         x="importance", y="feature", orientation="h",
+                         title="What the model relies on (feature importance)")
+            fig.update_traces(marker_color="#2dd4bf")
+            fig.update_layout(**PLOTLY_LAYOUT, showlegend=False, height=320)
+            st.plotly_chart(fig, use_container_width=True)
 
-
-        # ----------------------------------------------------
-        # DATA TABLE
-        # ----------------------------------------------------
-
-        st.dataframe(
-            filtered_df,
-            width="stretch",
-            height=400
-        )
-
-
-        # ----------------------------------------------------
-        # ATTACK DISTRIBUTION
-        # ----------------------------------------------------
-
-        st.subheader(
-            "Attack Type Distribution"
-        )
-
-
-        attack_distribution = (
-            filtered_df[
-                "Attack_Type"
-            ]
-            .value_counts()
-        )
-
-
-        if not attack_distribution.empty:
-
-            st.bar_chart(
-                attack_distribution
-            )
-
-        else:
-
-            st.info(
-                "No records match the selected filters."
-            )
-
-
-        # ----------------------------------------------------
-        # SEVERITY DISTRIBUTION
-        # ----------------------------------------------------
-
-        st.subheader(
-            "Severity Distribution"
-        )
-
-
-        severity_distribution = (
-            filtered_df[
-                "Severity"
-            ]
-            .value_counts()
-        )
-
-
-        if not severity_distribution.empty:
-
-            st.bar_chart(
-                severity_distribution
-            )
-
-        else:
-
-            st.info(
-                "No severity data available."
-            )
-
-
-# ============================================================
-# TAB 3 — MODEL INFORMATION
-# ============================================================
-
-with tab3:
-
+    st.markdown("### How the pipeline works")
     st.markdown(
-        '<div class="section-title">Model Information</div>',
-        unsafe_allow_html=True
-    )
-
-
-    st.write(
-        """
-        The application uses a two-stage Random Forest
-        classification pipeline.
-        """
-    )
-
-
-    model1, model2 = st.columns(2)
-
-
-    # --------------------------------------------------------
-    # ATTACK MODEL
-    # --------------------------------------------------------
-
-    with model1:
-
-        st.subheader(
-            "Stage 1 — Attack Classification"
-        )
-
-        st.write(
-            """
-            Predicts the likely attack category from
-            network and system telemetry.
-            """
-        )
-
-        st.write(
-            "**Algorithm:** Random Forest"
-        )
-
-        st.write(
-            "**Training samples:** 6,400"
-        )
-
-        st.write(
-            "**Testing samples:** 1,600"
-        )
-
-        st.write(
-            "**Features:** 9"
-        )
-
-        st.write(
-            "**Classes:** DDoS, Malware, Phishing, SQL Injection"
-        )
-
-
-    # --------------------------------------------------------
-    # SEVERITY MODEL
-    # --------------------------------------------------------
-
-    with model2:
-
-        st.subheader(
-            "Stage 2 — Severity Classification"
-        )
-
-        st.write(
-            """
-            Predicts threat severity using the observed
-            telemetry together with the attack classification.
-            """
-        )
-
-        st.write(
-            "**Algorithm:** Random Forest"
-        )
-
-        st.write(
-            "**Training samples:** 6,400"
-        )
-
-        st.write(
-            "**Testing samples:** 1,600"
-        )
-
-        st.write(
-            "**Features:** 10"
-        )
-
-        st.write(
-            "**Classes:** High, Medium, Low"
-        )
-
-
-    st.divider()
-
-
-    # ========================================================
-    # TRAINING RESULTS
-    # ========================================================
-
-    st.subheader(
-        "Training Evaluation"
-    )
-
-
-    evaluation1, evaluation2 = st.columns(2)
-
-
-    with evaluation1:
-
-        st.metric(
-            "Attack Type Accuracy",
-            "100.00%"
-        )
-
-        st.metric(
-            "Attack Type Macro F1",
-            "100.00%"
-        )
-
-
-    with evaluation2:
-
-        st.metric(
-            "Severity Accuracy",
-            "93.81%"
-        )
-
-        st.metric(
-            "Severity Macro F1",
-            "93.23%"
-        )
-
-
-    st.divider()
-
-
-    # ========================================================
-    # DATASET CHARACTERISTICS
-    # ========================================================
-
-    st.subheader(
-        "Dataset Characteristics"
-    )
-
-
-    if df is not None:
-
-        info1, info2, info3 = st.columns(3)
-
-
-        with info1:
-
-            st.metric(
-                "Records",
-                f"{len(df):,}"
-            )
-
-
-        with info2:
-
-            st.metric(
-                "Input Features",
-                "11"
-            )
-
-
-        with info3:
-
-            st.metric(
-                "Missing Values",
-                int(
-                    df.isnull()
-                    .sum()
-                    .sum()
-                )
-            )
-
-
-        st.write(
-            "Attack type distribution:"
-        )
-
-        attack_summary = (
-            df["Attack_Type"]
-            .value_counts()
-            .rename_axis("Attack Type")
-            .reset_index(
-                name="Records"
-            )
-        )
-
-        st.dataframe(
-            attack_summary,
-            width="stretch",
-            hide_index=True
-        )
-
-
-    st.info(
-        """
-        **Dataset note**
-
-        The dataset used for this project is structured/
-        synthetic data with strongly separated attack-specific
-        feature distributions.
-
-        Therefore, the reported evaluation performance should
-        not be interpreted as equivalent to performance on
-        noisy real-world network traffic.
-        """
-    )
-
-
-    st.warning(
-        """
-        **Security note**
-
-        This application is an analytical and educational
-        decision-support system. Predictions should be
-        validated against additional network, endpoint,
-        authentication and threat-intelligence evidence
-        before taking security actions.
-        """
-    )
-
-
-    st.caption(
-        "Cyber Threat Analytics Dashboard • "
-        "Machine Learning Threat Detection"
+        "1. Nine event parameters go into a Random Forest that classifies the attack type (DDoS, Malware, Phishing, SQL Injection).\n"
+        "2. A second Random Forest predicts severity (Low / Medium / High) from the same parameters plus the predicted attack type.\n"
+        "3. The risk score starts from the severity tier and adds points for failed logins, traffic volume, slow responses and CPU load.\n"
+        "4. Each attack type maps to a short response playbook."
     )

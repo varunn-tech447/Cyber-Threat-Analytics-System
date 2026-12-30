@@ -1,316 +1,141 @@
+"""Train the two Random Forest models and save them under models/.
+
+Stage 1 predicts the attack type from the nine event parameters.
+Stage 2 predicts severity from the same parameters plus the attack
+type. I also write models/metrics.json here so the dashboard shows
+real measured numbers instead of anything typed by hand.
+
+Run:  python train_model.py
+"""
+
+import json
 import os
+from datetime import date
+
 import joblib
 import pandas as pd
-
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, classification_report, f1_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, f1_score
 
+from core import FEATURES_ATTACK, FEATURES_SEVERITY
 
-# ============================================================
-# 1. PROJECT PATHS
-# ============================================================
-
-DATASET_PATH = os.path.join(
-    "dataset",
-    "cyber_threat_dataset_8000.csv"
-)
-
+DATASET_PATH = os.path.join("dataset", "cyber_threat_dataset_8000.csv")
 MODEL_DIR = "models"
 
-os.makedirs(MODEL_DIR, exist_ok=True)
+
+def evaluate(model, x_test, y_test, labels):
+    """Accuracy, macro F1 and a per-class report for one model."""
+    predictions = model.predict(x_test)
+    report = classification_report(
+        y_test, predictions, target_names=labels, output_dict=True,
+        zero_division=0,
+    )
+    per_class = {
+        label: {
+            "precision": round(report[label]["precision"], 4),
+            "recall": round(report[label]["recall"], 4),
+            "f1": round(report[label]["f1-score"], 4),
+            "support": int(report[label]["support"]),
+        }
+        for label in labels
+    }
+    return {
+        "accuracy": round(float(accuracy_score(y_test, predictions)), 4),
+        "macro_f1": round(
+            float(f1_score(y_test, predictions, average="macro")), 4
+        ),
+        "per_class": per_class,
+    }
 
 
-# ============================================================
-# 2. LOAD DATASET
-# ============================================================
+def feature_importance(model, features):
+    pairs = sorted(
+        zip(features, model.feature_importances_),
+        key=lambda pair: pair[1],
+        reverse=True,
+    )
+    return [
+        {"feature": name, "importance": round(float(value), 4)}
+        for name, value in pairs
+    ]
 
-print("=" * 60)
-print("CYBER THREAT ANALYTICS - MODEL TRAINING")
-print("=" * 60)
 
-if not os.path.exists(DATASET_PATH):
-    raise FileNotFoundError(
-        f"\nDataset not found:\n{DATASET_PATH}\n\n"
-        "Make sure cyber_threat_dataset_8000.csv is inside "
-        "the dataset folder."
+def main():
+    df = pd.read_csv(DATASET_PATH)
+    print(f"Dataset: {df.shape[0]} rows, {df.shape[1]} columns")
+
+    # Encode the text columns. The encoders are saved so the app can
+    # turn user input into the same numbers the models saw.
+    encoders = {}
+    for column in ["Protocol", "Login_Status", "Attack_Type", "Severity"]:
+        encoder = LabelEncoder()
+        df[column] = encoder.fit_transform(df[column].astype(str))
+        encoders[column] = encoder
+        print(f"{column}: {list(encoder.classes_)}")
+
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    metrics = {
+        "trained_on": date.today().isoformat(),
+        "dataset_rows": int(len(df)),
+        "test_size": 0.20,
+        "random_state": 42,
+    }
+
+    # Stage 1 - attack type
+    x = df[FEATURES_ATTACK]
+    y = df["Attack_Type"]
+    x_train, x_test, y_train, y_test = train_test_split(
+        x, y, test_size=0.20, random_state=42, stratify=y
+    )
+    attack_model = RandomForestClassifier(n_estimators=200, random_state=42)
+    attack_model.fit(x_train, y_train)
+    attack_labels = list(encoders["Attack_Type"].classes_)
+    metrics["attack_model"] = evaluate(
+        attack_model, x_test, y_test, attack_labels
+    )
+    metrics["attack_model"]["feature_importance"] = feature_importance(
+        attack_model, FEATURES_ATTACK
+    )
+    print(
+        "Attack model  - accuracy "
+        f"{metrics['attack_model']['accuracy'] * 100:.2f}%, macro F1 "
+        f"{metrics['attack_model']['macro_f1'] * 100:.2f}%"
     )
 
-df = pd.read_csv(DATASET_PATH)
-
-print(f"\nDataset loaded successfully.")
-print(f"Rows    : {df.shape[0]}")
-print(f"Columns : {df.shape[1]}")
-
-
-# ============================================================
-# 3. BASIC DATA CHECK
-# ============================================================
-
-print("\n" + "=" * 60)
-print("DATASET CHECK")
-print("=" * 60)
-
-print("\nMissing values:")
-print(df.isnull().sum())
-
-print(f"\nTotal missing values: {df.isnull().sum().sum()}")
-
-print(f"\nDuplicate rows: {df.duplicated().sum()}")
-
-
-# ============================================================
-# 4. REQUIRED COLUMNS
-# ============================================================
-
-required_columns = [
-    "Traffic_Volume",
-    "Failed_Login_Attempts",
-    "Packet_Size",
-    "Response_Time",
-    "CPU_Usage",
-    "Memory_Usage",
-    "Destination_Port",
-    "Protocol",
-    "Login_Status",
-    "Attack_Type",
-    "Severity"
-]
-
-missing_columns = [
-    column
-    for column in required_columns
-    if column not in df.columns
-]
-
-if missing_columns:
-    raise ValueError(
-        "\nThe following required columns are missing:\n"
-        + "\n".join(missing_columns)
+    # Stage 2 - severity (gets the attack type as an extra input)
+    x = df[FEATURES_SEVERITY]
+    y = df["Severity"]
+    x_train, x_test, y_train, y_test = train_test_split(
+        x, y, test_size=0.20, random_state=42, stratify=y
+    )
+    severity_model = RandomForestClassifier(n_estimators=200, random_state=42)
+    severity_model.fit(x_train, y_train)
+    severity_labels = list(encoders["Severity"].classes_)
+    metrics["severity_model"] = evaluate(
+        severity_model, x_test, y_test, severity_labels
+    )
+    metrics["severity_model"]["feature_importance"] = feature_importance(
+        severity_model, FEATURES_SEVERITY
+    )
+    print(
+        "Severity model - accuracy "
+        f"{metrics['severity_model']['accuracy'] * 100:.2f}%, macro F1 "
+        f"{metrics['severity_model']['macro_f1'] * 100:.2f}%"
     )
 
-print("\nAll required columns are present.")
-
-
-# ============================================================
-# 5. ENCODE CATEGORICAL VARIABLES
-# ============================================================
-
-print("\n" + "=" * 60)
-print("ENCODING CATEGORICAL VARIABLES")
-print("=" * 60)
-
-categorical_columns = [
-    "Protocol",
-    "Login_Status",
-    "Attack_Type",
-    "Severity"
-]
-
-encoders = {}
-
-for column in categorical_columns:
-
-    encoder = LabelEncoder()
-
-    df[column] = encoder.fit_transform(
-        df[column].astype(str)
+    joblib.dump(attack_model, os.path.join(MODEL_DIR, "attack_model.pkl"))
+    joblib.dump(severity_model, os.path.join(MODEL_DIR, "severity_model.pkl"))
+    joblib.dump(encoders, os.path.join(MODEL_DIR, "encoders.pkl"))
+    joblib.dump(FEATURES_ATTACK, os.path.join(MODEL_DIR, "features_attack.pkl"))
+    joblib.dump(
+        FEATURES_SEVERITY, os.path.join(MODEL_DIR, "features_severity.pkl")
     )
-
-    encoders[column] = encoder
-
-    print(f"{column}: {len(encoder.classes_)} classes")
-
-
-# ============================================================
-# 6. DEFINE FEATURES
-# ============================================================
-
-features_attack = [
-    "Traffic_Volume",
-    "Failed_Login_Attempts",
-    "Packet_Size",
-    "Response_Time",
-    "CPU_Usage",
-    "Memory_Usage",
-    "Destination_Port",
-    "Protocol",
-    "Login_Status"
-]
-
-features_severity = features_attack + [
-    "Attack_Type"
-]
+    with open(os.path.join(MODEL_DIR, "metrics.json"), "w") as handle:
+        json.dump(metrics, handle, indent=2)
+    print("Saved models and models/metrics.json")
 
 
-# ============================================================
-# 7. STAGE 1 — ATTACK TYPE CLASSIFICATION
-# ============================================================
-
-print("\n" + "=" * 60)
-print("STAGE 1 — ATTACK TYPE CLASSIFICATION")
-print("=" * 60)
-
-X_attack = df[features_attack]
-y_attack = df["Attack_Type"]
-
-X_attack_train, X_attack_test, y_attack_train, y_attack_test = (
-    train_test_split(
-        X_attack,
-        y_attack,
-        test_size=0.20,
-        random_state=42,
-        stratify=y_attack
-    )
-)
-
-print(f"\nTraining samples: {len(X_attack_train)}")
-print(f"Testing samples : {len(X_attack_test)}")
-
-attack_model = RandomForestClassifier(
-    n_estimators=100,
-    random_state=42
-)
-
-print("\nTraining Attack Type Random Forest...")
-
-attack_model.fit(
-    X_attack_train,
-    y_attack_train
-)
-
-attack_predictions = attack_model.predict(
-    X_attack_test
-)
-
-attack_accuracy = accuracy_score(
-    y_attack_test,
-    attack_predictions
-)
-
-attack_f1 = f1_score(
-    y_attack_test,
-    attack_predictions,
-    average="macro"
-)
-
-print("\nAttack Type Results:")
-print(f"Accuracy : {attack_accuracy * 100:.2f}%")
-print(f"Macro F1 : {attack_f1 * 100:.2f}%")
-
-
-# ============================================================
-# 8. STAGE 2 — SEVERITY CLASSIFICATION
-# ============================================================
-
-print("\n" + "=" * 60)
-print("STAGE 2 — SEVERITY CLASSIFICATION")
-print("=" * 60)
-
-X_severity = df[features_severity]
-y_severity = df["Severity"]
-
-X_sev_train, X_sev_test, y_sev_train, y_sev_test = (
-    train_test_split(
-        X_severity,
-        y_severity,
-        test_size=0.20,
-        random_state=42,
-        stratify=y_severity
-    )
-)
-
-print(f"\nTraining samples: {len(X_sev_train)}")
-print(f"Testing samples : {len(X_sev_test)}")
-
-severity_model = RandomForestClassifier(
-    n_estimators=100,
-    random_state=42
-)
-
-print("\nTraining Severity Random Forest...")
-
-severity_model.fit(
-    X_sev_train,
-    y_sev_train
-)
-
-severity_predictions = severity_model.predict(
-    X_sev_test
-)
-
-severity_accuracy = accuracy_score(
-    y_sev_test,
-    severity_predictions
-)
-
-severity_f1 = f1_score(
-    y_sev_test,
-    severity_predictions,
-    average="macro"
-)
-
-print("\nSeverity Results:")
-print(f"Accuracy : {severity_accuracy * 100:.2f}%")
-print(f"Macro F1 : {severity_f1 * 100:.2f}%")
-
-
-# ============================================================
-# 9. SAVE MODELS
-# ============================================================
-
-print("\n" + "=" * 60)
-print("SAVING MODELS")
-print("=" * 60)
-
-joblib.dump(
-    attack_model,
-    os.path.join(MODEL_DIR, "attack_model.pkl")
-)
-
-joblib.dump(
-    severity_model,
-    os.path.join(MODEL_DIR, "severity_model.pkl")
-)
-
-joblib.dump(
-    encoders,
-    os.path.join(MODEL_DIR, "encoders.pkl")
-)
-
-joblib.dump(
-    features_attack,
-    os.path.join(MODEL_DIR, "features_attack.pkl")
-)
-
-joblib.dump(
-    features_severity,
-    os.path.join(MODEL_DIR, "features_severity.pkl")
-)
-
-print("\nSaved:")
-print("  models/attack_model.pkl")
-print("  models/severity_model.pkl")
-print("  models/encoders.pkl")
-print("  models/features_attack.pkl")
-print("  models/features_severity.pkl")
-
-
-# ============================================================
-# 10. FINAL SUMMARY
-# ============================================================
-
-print("\n" + "=" * 60)
-print("TRAINING COMPLETED SUCCESSFULLY")
-print("=" * 60)
-
-print("\nStage 1 — Attack Type")
-print(f"Accuracy : {attack_accuracy * 100:.2f}%")
-print(f"Macro F1 : {attack_f1 * 100:.2f}%")
-
-print("\nStage 2 — Severity")
-print(f"Accuracy : {severity_accuracy * 100:.2f}%")
-print(f"Macro F1 : {severity_f1 * 100:.2f}%")
-
-print("\nYour trained models are ready for the Streamlit app.")
+if __name__ == "__main__":
+    main()
