@@ -179,16 +179,16 @@ with tab_analyse:
     left, right = st.columns(2)
     with left:
         st.subheader("Network")
-        traffic = st.slider("Traffic volume (requests/min)", *INPUT_RANGES["Traffic_Volume"], key="in_Traffic_Volume")
-        packet = st.slider("Average packet size (bytes)", *INPUT_RANGES["Packet_Size"], key="in_Packet_Size")
-        response = st.slider("Response time (seconds)", *INPUT_RANGES["Response_Time"], key="in_Response_Time")
+        traffic = st.slider("Traffic volume (requests/min)", INPUT_RANGES["Traffic_Volume"][0], INPUT_RANGES["Traffic_Volume"][1], step=INPUT_RANGES["Traffic_Volume"][2], key="in_Traffic_Volume")
+        packet = st.slider("Average packet size (bytes)", INPUT_RANGES["Packet_Size"][0], INPUT_RANGES["Packet_Size"][1], step=INPUT_RANGES["Packet_Size"][2], key="in_Packet_Size")
+        response = st.slider("Response time (seconds)", INPUT_RANGES["Response_Time"][0], INPUT_RANGES["Response_Time"][1], step=INPUT_RANGES["Response_Time"][2], key="in_Response_Time")
         port = st.selectbox("Destination port", PORTS, key="in_Destination_Port")
         protocol = st.selectbox("Protocol", PROTOCOLS, key="in_Protocol")
     with right:
         st.subheader("System & login")
-        failed = st.slider("Failed login attempts", *INPUT_RANGES["Failed_Login_Attempts"], key="in_Failed_Login_Attempts")
-        cpu = st.slider("CPU usage (%)", *INPUT_RANGES["CPU_Usage"], key="in_CPU_Usage")
-        memory = st.slider("Memory usage (%)", *INPUT_RANGES["Memory_Usage"], key="in_Memory_Usage")
+        failed = st.slider("Failed login attempts", INPUT_RANGES["Failed_Login_Attempts"][0], INPUT_RANGES["Failed_Login_Attempts"][1], step=INPUT_RANGES["Failed_Login_Attempts"][2], key="in_Failed_Login_Attempts")
+        cpu = st.slider("CPU usage (%)", INPUT_RANGES["CPU_Usage"][0], INPUT_RANGES["CPU_Usage"][1], step=INPUT_RANGES["CPU_Usage"][2], key="in_CPU_Usage")
+        memory = st.slider("Memory usage (%)", INPUT_RANGES["Memory_Usage"][0], INPUT_RANGES["Memory_Usage"][1], step=INPUT_RANGES["Memory_Usage"][2], key="in_Memory_Usage")
         login = st.selectbox("Login status", LOGIN_STATUSES, key="in_Login_Status")
 
     event = {
